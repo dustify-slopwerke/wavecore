@@ -2,53 +2,54 @@
 
 ![CI](https://github.com/dustify-slopwerke/wavecore/actions/workflows/ci.yml/badge.svg)
 
-A Rust AX.25 packet-radio softmodem, focused on 1200-baud
-Bell 202 AFSK, with 300-baud HF AFSK and 9600-baud G3RUH support. It is
-decode-first: several demodulator hypotheses run over the same audio, their
-results are merged, and damaged frames can be recovered with CRC-aided
-repair. It also includes an offline transmitter, streaming decode from raw
-PCM, and live audio capture/playback with PTT keying and CSMA. The AX.25
-modem is an original Rust implementation; several multimode decoders are
-ports or derivatives of upstream projects — see
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+**wavecore is a decoding-first radio toolkit in Rust.** It started as a
+1200-baud AX.25 packet-radio softmodem and now bundles a broad family of
+receive-only decoders with the DSP, audio and network plumbing needed to feed
+them. Use it from the command line, as a library, or as a KISS/AGWPE/NET/ROM
+network TNC daemon.
 
-The decoder is validated against the WA8LMF TNC Test CD v2.0 and compared with
-Dire Wolf 1.8.2 (external test assets are not redistributed). See
-[STATUS.md](STATUS.md) for engineering notes, design decisions and full
-measurement details.
+The AX.25 modem is an original Rust implementation; several multimode decoders
+are ports or derivatives of upstream projects. Design notes and benchmark
+methodology live in [`STATUS.md`](STATUS.md); licences and upstream credits are
+in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-The same library also contains receive-only decoders for POCSAG, FLEX, ACARS,
-AIS, ADS-B, VOR/ILS/marker beacons, DAB Mode I (ensemble/FIC plus DAB MP2
-and DAB+ HE-AAC audio, with optional system `libmpg123`/`libfdk-aac`),
-DVB-T (EN 300 744 2K/8K OFDM to MPEG-TS, including TPS, RS(204,188),
-PAT/PMT/SDT service discovery, EIT/TDT/TOT electronic programme guide
-(current-event names per service) and service audio extraction: MP2 via
-libmpg123 and ADTS AAC via libfdk-aac; streaming 10 MS/s capture decodes at
-~1.8x realtime), DVB-T2 (EN 302 755 T2-base SISO: P1 acquisition, L1-pre/
-L1-post signalling, 32K/16K/8K/4K/2K/1K OFDM with all pilot patterns and
-normal/extended carrier modes, 16K/64K LDPC + BCH, QPSK through 256-QAM with
-rotated constellations, common/type-1 PLPs and per-frame time interleaving,
-HEM/NM BBFRAME reconstruction, PAT/PMT/SDT, EIT/TDT/TOT programme guide
-and MP2/AAC-LATM/ADTS audio),
-433 MHz ISM sensors (CurrentCost, Fine Offset, LaCrosse TX, Nexus/TFA,
-Cotech 36-7959, Inovalley kw9015b, Bresser 3CH, TPMS, channelised narrowband
-OOK extraction, 4b6b-coded fixed-code OOK remotes and a generic OOK burst
-reporter), 864.3 MHz 50 kbit/s FSK
-beacons and 870–876 MHz
-Silver Spring Networks mesh frames (PHR/LFSR descrambling, CRC-32 FCS,
-EUI-64 and DLL/MPDU TLVs), TETRA, PACTOR, FreeDV, SSTV slow-scan television, a range of HF FSK/PSK text
-modes,
-and the common digital-voice modes (DMR, dPMR, P25
-Phase 1, P25 Phase 2, NXDN, D-STAR, System Fusion and M17).  The
-digital-voice decoders share baseband symbol-clock and FEC primitives under
-`src/dv/`; the `multimode` binary exposes POCSAG, FLEX, ACARS and the
-digital-voice decoders.
+## What's included
 
-On the network side, the combined `live daemon` can run an AX.25/APRS
-digipeater (`[digipeater]`), periodic position/status/object beacons
-(`[beacon]`/`[[beacons]]`), and APRS-IS upload with optional IS-to-RF message
-gating (`[aprs_is]`) alongside KISS, AGWPE and NET/ROM.  The `aprs` binary
-decodes TNC2 monitor lines or raw APRS information fields without audio.
+- **AX.25 and packet radio** — 1200-baud Bell 202 AFSK, 300-baud HF AFSK and
+  9600-baud G3RUH; multi-hypothesis decoding with CRC-aided repair; APRS
+  parsing; AX.25 v2.2 connected mode; KISS/AGWPE TCP servers; NET/ROM routing
+  (BPQ extensions, IPv4-over-NET/ROM, compression); APRS digipeater, beacons
+  and APRS-IS upload/gating.
+- **Pagers and messaging** — POCSAG, FLEX and ACARS.
+- **Digital voice** — DMR Tier II/III, dPMR, P25 Phase 1/2, NXDN, D-STAR,
+  System Fusion and M17, with optional mbelib/Codec 2 speech synthesis; TETRA
+  monitor, PACTOR-1 monitor and FreeDV modems.
+- **Weak-signal and HF modes** — FT8, FT4, FT2, JS8Call, WSPR, Q65, FST4,
+  JT65/JT9/JT4, MSK144, FSK441; PSK31/Olivia/THOR/DominoEX, RTTY, NAVTEX,
+  SITOR-B, Hellschreiber, MT63, WEFAX, FSQ/IFKP, CW and SSTV encode/decode.
+- **Broadcast, utility and sensor decoders** — AIS, ADS-B, DSC, ERMES,
+  MPT1327, MDC-1200, VOR/ILS/marker beacons, DCF77/WWVB/WWV/MSF/JJY/BPC time
+  signals, APT satellite images, DAB/DAB+ audio, DVB-T/DVB-T2 television with
+  EPG/audio/video, 433 MHz ISM sensors and OOK remotes, 864/870–876 MHz ISM,
+  and LoRa.
+- **Live audio and tooling** — ALSA capture/playback, PTT (serial RTS/DTR,
+  CM108/GPIO, command), CSMA/DCD, raw-PCM streaming from stdin, and
+  hardware-free audio-loopback tests.
+
+## Contents
+
+- [Requirements and build](#requirements-and-build)
+- [Decoding](#decoding) — AX.25, G3RUH, HF300, APRS, streaming
+- [Pagers, ACARS and digital voice](#pagers-acars-and-digital-voice)
+- [Voice synthesis](#voice-synthesis-optional-mbelib--codec-2)
+- [Transmitting](#transmitting)
+- [SSTV images](#sstv-images)
+- [Live audio and network TNCs](#live-audio)
+- [How it works](#how-it-works)
+- [Benchmark versus Dire Wolf](#benchmark-versus-dire-wolf)
+- [Tests](#tests)
+- [Limitations](#limitations)
+- [License and attribution](#license-and-attribution)
 
 ## Requirements and build
 
@@ -304,30 +305,27 @@ timestamp (`YYYY-MM-DDTHH:MM:SS.mmmZ`, relative to process start) and adds
 a `utc` field to JSON Lines.  `--stats` prints a per-protocol and per-DV-mode
 event breakdown on shutdown (even with `--quiet`).
 
-Supported decoders:
+### Supported decoders
 
-| mode | what is decoded |
+`multimode` covers the pager, ACARS and digital-voice families; the same
+library also provides many other receive-only decoders. See
+[`docs/DECODERS.md`](docs/DECODERS.md) for detailed protocol coverage and
+input requirements.
+
+| Family | Modes |
 |---|---|
-| POCSAG | 512/1200/2400 baud, BCH repair, address/function, numeric, alphanumeric and tone-only pages |
-| FLEX | 1600/3200 baud, 2- and 4-level, alphanumeric/numeric/binary/short-message/secure/tone-only pages, group calls, non-group + group multi-fragment reassembly, short and long (multi-word) addresses |
-| ACARS | 2400 baud MSK, parity and CRC-16, header fields, downlink message number/flight ID, uplink/downlink direction, ETB continuation flag, multi-block reassembly, Q-label OOOI/ETA fields and text |
-| DMR Tier II/III | tolerant sync (fixed middle 32 bits) with QR(16,7) embedded signalling for voice colour codes (before a colour code is learned a weak near-sync must also show independent 4800-symbol/s data, measured over a long window with silence/idle runs ignored, so neither dPMR nor NXDN 4800 audio produces DMR frames), voice-LC/CSBK/PI-header metadata (source/talkgroup/encryption), Tier III standard CSBK classification and channel grants (private/talkgroup voice and data, channel/timeslot/emergency; Aloha, announcement, clear, protect, move-TSCC and preamble fields; Motorola Connect Plus registration/affiliation and channel messages; Capacity Plus/Max Aloha, channel updates, data-window, site-status and preamble fields), MBC absolute channel parameters (LCN→downlink/uplink frequency used by later grants), multi-block control (MBC) header and CRC-checked payload, TDMA slot, AMBE+2 voice extraction |
-| P25 Phase 2 | service-option flags (emergency/encrypted) from group/unit/telephone/regroup grants propagated into `metadata.emergency`/`encrypted`, stage 1: 6000-symbol/s S-ISCH frame sync by soft correlation (both polarities, weak/mis-sliced syncs included), four-timeslot windows, the 8-bit DUID per slot against the 16 canonical codewords, and each slot's 40-bit ISCH against the 128 I-ISCH codewords (channel, ISCH location, free bit, UF count; S-ISCH labelled), the window's superframe position (`sf=N`) derived from those channel/location pairs, the descrambled window bits as the payload (the WACN/SYSID/NAC seed is recovered automatically from a scrambled ACCH burst's linear RS parity, or supplied with `--p25-seed`) plus any FACCH/SACCH bursts that pass RS(63,35) decoding with the punctured-parity erasures and CRC-12 (reported as `FACCHn=<MAC bytes>`/`SACCHn=<MAC bytes>`), with the standard MAC messages summarized — group/unit/telephone voice user grants with talkgroup/target, source, service options and extended-form home SUID, plus the standard opcode length table.  LCCH bursts (DUID 4/13) use CRC-16 over 164 bits, report their 12-bit NAC (also into `metadata.nac`), and parse their 18-octet MAC message.  The MAC PDU header is reported (PTT / END / IDLE / ACTIVE / HANGTIME with its offset), and voice-grant talkgroup/target/source IDs fill `metadata.talkgroup`/`destination_id`/`source_id`.  4V and 2V bursts yield 72-bit AMBE+2 voice codewords (four and two per burst, TIA-102 BBAC's interleave) reported as `4V voice slotN`/`2V voice slotN` frames and synthesized by `--voice-out` (18 frames per slot per 360 ms superframe) |
-| P25 Phase 1 | service-option flags (emergency bit 7, encrypted bit 6) propagated from grants/telephone/SNDCP/MFID90 grants into `metadata.emergency`/`encrypted`, frame sync (tolerant, gated by payload FEC), BCH NID, NAC, data-unit type, HDU encryption header (MI/ALGID/KID/talkgroup), LDU2 encryption sync (MI/ALGID/KID), LDU1/terminator LCW source/talkgroup, PDU trellis blocks with trunking header/payload CRC, TSDU TSBKs (CRC-16 blocks) with group/unit voice grants, grant updates, data grants/announcements, group-affiliation/unit- and location-registration responses, call alert, status update/query, message update, ack/queued/deny responses, unit-to-unit answer requests, telephone-interconnect voice grants and answer requests (digits), SNDCP data grants/pages/announcements, adjacent-site status and unit registration commands/de-registration acks, MBT group-affiliation and unit-registration responses, plus FDMA/VUHF/TDMA IDEN_UP channel-to-frequency resolution (downlink and uplink, also applied to MBT grants), MBT group/unit voice grants (opcode, traffic channel, talkgroup/target, source, service options), telephone interconnect grants/updates, individual/group data grants, unit answer requests, extended status/message/call-alert commands with source/target FQ, group-affiliation queries and responses (GA/GAV), roaming address commands/updates, protection parameter broadcasts, inbound (ISP) MBT metadata for unit-to-unit voice/telephone service requests, explicit dial, identifier updates, and MFID 0x90 regroup/extended-function requests (metadata-only, never grants/frequencies), foreign-system TDMA identifier updates (0x33) reported without changing the current IDEN table, Motorola MFID 0x90 MBT group-regroup channel grants (0x02) with IDEN frequency resolution and service flags, and network/site status broadcasts (WACN, system ID, RFSS/site, LRA, channels), IMBE voice extraction, plus vendor TSBK extensions for Motorola MFID 0x90 (group regroup add/delete/grant/update, extended function, traffic-channel ID, queued/deny/ack responses, scan marker, emergency alarm, base station ID with 6-bit CWID and IDEN channel, planned shutdown, TDMA data channel) and L3Harris MFID 0xA4 0x30 explicit-encryption regroup command; ISP-protected/inbound TSBKs (protect bit) summarized as metadata-only service/status/registration/auth requests without producing grants or frequencies; other vendor MFIDs are reported raw and never dispatched as standard TSBK opcodes; outbound PDU/MBT vendor MFIDs likewise emit raw `Vendor MFID 0x.. op=.. data=..` frames and cannot alias standard grants |
-| NXDN | 9600 bit/s (4800 symbols/s) and 4800 bit/s (2400 symbols/s) variants, PN95 frame-body descrambling (seed 228), RAN, LICH direction, VCALL and TX_REL/DISC call type/emergency/inter-system/priority/duplex/cipher fields, all other layer-3 message types by name from FACCH, SCCH structure/ID/prefix/repeater fields with direction and reserved-value flags, Kenwood PROP_FORM talker-alias fragments (four-fragment assembly, 14-character text, bound to the active VCALL source and propagated to later VCALL/voice frames as `source_alias`), ARIB segmented aliases (0xE7 extended type, 1-4 segments, CRC-32 checked, Shift-JIS-like text), AMBE+2 voice extraction |
-| dPMR | ETSI TS 102 658 4800 bit/s 4FSK (2400 symbols/s, both polarities): Message_Frame headers (message type, called/calling 24-bit air interface IDs as dialled strings, communications mode/version/format, emergency, powersave wake-up count, colour code, Hamming(12,8)/CRC-8 correction), voice-frame CCH halves (CRC-7, superframe frame numbers, identity halves, slow data, colour code), End_Frames (type/ARQ/Tx_WAIT/status), and eight 72-bit AMBE+2 voice codewords per voice frame |
-| D-STAR | header callsigns (destination, source, access repeater RPT1 and destination repeater RPT2 as metadata), slow-data header recovery for late join, DV voice payloads, slow-data NMEA GPS sentences (lat/lon/speed/bearing/altitude into metadata) and 20-character text messages |
-| System Fusion | FICH frame type, DG-ID, header callsigns, CSD1/CSD2 and V/D type-2 DCH callsigns, full-rate CSD3 text messages, V/D type-1 and type-2 AMBE+2 voice extraction |
-| M17 | LSF callsigns/type (data type, encryption by scrambler 8/16/24-bit or AES-128/192/256, CAN, signature bit, reserved TYPE flagging)/META (multi-block text assembly, GNSS position/altitude/speed/bearing, extended callsigns CF1/REF), LSF recovery from LICH chunks (late join), stream frame numbers, packet reassembly with CRC, packet data-type specifier (RAW/AX.25/APRS/6LoWPAN/IPv4/SMS/Winlink), AX.25 frames parsed into source/destination/PID/info and APRS text, IPv4 endpoints and SMS text, Codec 2 3200 voice and 1600 voice+data stream extraction, and BERT frames with PRBS9 lock and per-frame/total bit-error counts |
+| Pagers | POCSAG (512/1200/2400), FLEX (1600/3200, 2/4-level) |
+| Messaging | ACARS (2400-baud MSK, reassembly, OOOI) |
+| Digital voice | DMR Tier II/III, dPMR, P25 Phase 1/2, NXDN, D-STAR, System Fusion, M17 |
+| Weak-signal HF | FT8, FT4, FT2, JS8Call, WSPR, Q65, FST4, JT65/JT9/JT4, MSK144, FSK441 |
+| HF text/image | PSK31, Olivia, THOR, DominoEX, RTTY, NAVTEX, SITOR-B, Hellschreiber, MT63, WEFAX, FSQ/IFKP, CW, SSTV |
+| Broadcast/utility/sensors | AIS, ADS-B, DSC, ERMES, MPT1327, MDC-1200, VOR/ILS/marker, time signals, APT, DAB/DAB+, DVB-T/T2, ISM (433/864/870–876 MHz), LoRa |
+| Trunked/voice research | TETRA monitor, PACTOR-1 monitor, FreeDV 1600/700C/700D |
 
-All decoders are receive-only.  AMBE/IMBE/Codec 2 voice codewords are exposed as
-payload bytes by default; an optional mbelib bridge can synthesize voice from
-them (see below).  DMR colour codes come from the Golay(20,8) slot type and
-TDMA slot numbers from the preceding CACH TACT field (reported only when its
-Hamming(7,4) codeword is error-free).  Input
-for the DV modes must be discriminator audio (instantaneous
-frequency), sampled at 9600 Hz or more (12000 Hz or more for P25 Phase 2's
-6000-symbol/s stream).
+All decoders are receive-only. AMBE/IMBE/Codec 2 voice codewords are exposed
+as payload bytes by default; the optional mbelib/Codec 2 bridge can synthesize
+speech (see below). Digital-voice inputs must be discriminator audio sampled
+at 9600 Hz or more (12000 Hz or more for P25 Phase 2).
 
 ## Voice synthesis (optional mbelib / Codec 2)
 
