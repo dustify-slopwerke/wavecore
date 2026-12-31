@@ -103,6 +103,14 @@ Main binaries in `target/release/`:
 Other `src/bin/*` tools (`probe`, `magtrace`, `aplustrace`, `inspect`,
 `genwav`) are development aids whose flags may change.
 
+## Releases
+
+Tagged releases (`vX.Y.Z`) publish the GitHub source archives and a Windows
+binary bundle `wavecore-<version>-x86_64-windows.zip` with a matching
+`.sha256` checksum. The versioning policy, release checklist and asset naming
+are documented in [`RELEASING.md`](RELEASING.md); changes are recorded in
+[`CHANGELOG.md`](CHANGELOG.md).
+
 ## Decoding
 
 ```sh

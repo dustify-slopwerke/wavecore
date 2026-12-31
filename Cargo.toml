@@ -1,6 +1,6 @@
 [package]
 name = "wavecore"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "AX.25 packet-radio softmodem, multimode decoders, network TNCs and SDR DSP primitives"
 license = "GPL-3.0-or-later"

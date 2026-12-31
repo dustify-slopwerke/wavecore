@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 permissions:
@@ -27,29 +28,71 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Determine version
+        id: version
+        shell: pwsh
+        run: |
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $isTag = "${{ github.ref_type }}" -eq "tag"
+          if ($isTag) {
+            $version = "${{ github.ref_name }}".TrimStart('v')
+            if ($version -ne $cargo) {
+              throw "Tag ${{ github.ref_name }} does not match Cargo.toml version $cargo"
+            }
+          } else {
+            $short = "${{ github.sha }}".Substring(0, 7)
+            $version = "$cargo-dev.$short"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "is_release=$($isTag.ToString().ToLower())" >> $env:GITHUB_OUTPUT
       - name: Build Windows binaries
         run: cargo build --release --locked --bins
       - name: Package Windows binaries
         shell: pwsh
         run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $zip = "dist/wavecore-$version-x86_64-windows.zip"
+          New-Item -ItemType Directory -Force stage | Out-Null
           New-Item -ItemType Directory -Force dist | Out-Null
           $bins = @(
             "decode","aprs","modulate","live","bench","multimode","mbevoc",
             "dab","dvbt","dvbt2","g3ruh","sstv"
           )
           foreach ($bin in $bins) {
-            Copy-Item "target/release/$bin.exe" "dist/$bin.exe"
+            Copy-Item "target/release/$bin.exe" "stage/$bin.exe"
           }
-          Copy-Item LICENSE, LICENSE.LGPL-2.1, LICENSE.CC-BY-4.0, README.md, THIRD_PARTY_NOTICES.md, wavecore.example.toml dist/
-          Compress-Archive -Path "dist/*" -DestinationPath "dist/wavecore-x86_64-windows.zip" -Force
+          Copy-Item LICENSE, LICENSE.LGPL-2.1, LICENSE.CC-BY-4.0, README.md, THIRD_PARTY_NOTICES.md, wavecore.example.toml stage/
+          Compress-Archive -Path "stage/*" -DestinationPath $zip -Force
+          $name = Split-Path $zip -Leaf
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLower()
+          "$hash  $name" | Set-Content -Encoding ascii "$zip.sha256"
       - name: Upload Windows binaries
         uses: actions/upload-artifact@v4
         with:
           name: wavecore-windows-x86_64
-          path: dist/wavecore-x86_64-windows.zip
+          path: |
+            dist/wavecore-*.zip
+            dist/wavecore-*.zip.sha256
           if-no-files-found: error
           retention-days: 14
+      - name: Attach Windows build to GitHub Release
+        if: steps.version.outputs.is_release == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --title "wavecore $GITHUB_REF_NAME" --generate-notes || true
+          fi
+          for _ in 1 2 3 4 5; do
+            gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break
+            sleep 2
+          done
+          gh release upload "$GITHUB_REF_NAME" dist/wavecore-*.zip dist/wavecore-*.zip.sha256 --clobber
