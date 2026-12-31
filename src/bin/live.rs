@@ -51,7 +51,9 @@ use wavecore::netrom::{NETROM_PID, NR_DEFAULT_NEIGHBOUR_QUALITY};
 use wavecore::netrom_circuit::CircuitConfig;
 use wavecore::netrom_node::{NetRomNode, NetRomNodeConfig, NetRomNodeEvent};
 use wavecore::pocsag::PocsagBaud;
-use wavecore::ptt::{Cm108Ptt, CommandPtt, Ptt, PttLine, SerialPtt};
+use wavecore::ptt::{CommandPtt, Ptt, PttLine};
+#[cfg(unix)]
+use wavecore::ptt::{Cm108Ptt, SerialPtt};
 use wavecore::station::StationConfig;
 use wavecore::tx::{
     AfskParams, TxTiming, build_transmission_baud, parse_call, parse_hex, parse_path,
@@ -303,13 +305,21 @@ fn apply_pulse_sink(tx: &TxArgs) -> Result<()> {
             tx.output_device
         );
     }
-    let key = std::ffi::CString::new("PULSE_SINK")?;
-    let val = std::ffi::CString::new(sink.as_str()).context("--sink contains a NUL byte")?;
-    let rc = unsafe { libc::setenv(key.as_ptr(), val.as_ptr(), 1) };
-    if rc != 0 {
-        bail!("failed to set PULSE_SINK");
+    #[cfg(unix)]
+    {
+        let key = std::ffi::CString::new("PULSE_SINK")?;
+        let val = std::ffi::CString::new(sink.as_str()).context("--sink contains a NUL byte")?;
+        let rc = unsafe { libc::setenv(key.as_ptr(), val.as_ptr(), 1) };
+        if rc != 0 {
+            bail!("failed to set PULSE_SINK");
+        }
+        Ok(())
     }
-    Ok(())
+    #[cfg(not(unix))]
+    {
+        let _ = sink;
+        bail!("--sink selects a PulseAudio/PipeWire sink and is only supported on Unix")
+    }
 }
 
 impl TxArgs {
@@ -814,6 +824,7 @@ fn main() -> Result<()> {
     // stderr.  Redirect them into a thread-local buffer on the main thread so
     // `live devices` output stays readable.  Runtime stream errors still come
     // through cpal's error callback.
+    #[cfg(target_os = "linux")]
     let _alsa_quiet = alsa::Output::local_error_handler().ok();
     let cli = Cli::parse();
     match cli.cmd {

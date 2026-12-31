@@ -24,3 +24,32 @@ jobs:
         run: cargo build --release --locked --all-targets
       - name: Test
         run: cargo test --release --locked
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Windows binaries
+        run: cargo build --release --locked --bins
+      - name: Package Windows binaries
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $bins = @(
+            "decode","aprs","modulate","live","bench","multimode","mbevoc",
+            "dab","dvbt","dvbt2","g3ruh","sstv"
+          )
+          foreach ($bin in $bins) {
+            Copy-Item "target/release/$bin.exe" "dist/$bin.exe"
+          }
+          Copy-Item LICENSE, LICENSE.LGPL-2.1, LICENSE.CC-BY-4.0, README.md, THIRD_PARTY_NOTICES.md, wavecore.example.toml dist/
+          Compress-Archive -Path "dist/*" -DestinationPath "dist/wavecore-x86_64-windows.zip" -Force
+      - name: Upload Windows binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: wavecore-windows-x86_64
+          path: dist/wavecore-x86_64-windows.zip
+          if-no-files-found: error
+          retention-days: 14

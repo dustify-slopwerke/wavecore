@@ -15,6 +15,7 @@
 //! `HUPCL` cleared, so the port does not drop or reset the modem lines when
 //! the process exits.  It unkeys on drop.
 
+#[cfg(unix)]
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -90,11 +91,13 @@ impl Ptt {
 }
 
 /// Electrical level to drive for a requested keyed/unkeyed state.
+#[cfg_attr(not(any(unix, test)), allow(dead_code))]
 fn line_high(asserted: bool, active_high: bool) -> bool {
     asserted == active_high
 }
 
 /// Whether an observed electrical level means "transmit".
+#[cfg_attr(not(any(unix, test)), allow(dead_code))]
 fn asserted_from_high(high: bool, active_high: bool) -> bool {
     high == active_high
 }
@@ -346,9 +349,19 @@ impl CommandPtt {
     }
 
     fn run(cmd: &str) -> Result<()> {
-        let status = Command::new("sh")
-            .arg("-c")
-            .arg(cmd)
+        #[cfg(windows)]
+        let mut command = {
+            let mut c = Command::new("cmd");
+            c.args(["/C", cmd]);
+            c
+        };
+        #[cfg(not(windows))]
+        let mut command = {
+            let mut c = Command::new("sh");
+            c.args(["-c", cmd]);
+            c
+        };
+        let status = command
             .status()
             .with_context(|| format!("running PTT command {cmd:?}"))?;
         if !status.success() {
@@ -397,6 +410,7 @@ mod tests {
         assert!(p.describe().contains("none"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn command_ptt_runs_on_and_off() {
         let path = std::env::temp_dir().join(format!("wavecore-ptt-{}.log", std::process::id()));
@@ -411,6 +425,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[cfg(unix)]
     #[test]
     fn command_ptt_unkeys_on_drop() {
         let path =
@@ -427,6 +442,7 @@ mod tests {
         assert_eq!(log, "on\noff\n");
     }
 
+    #[cfg(unix)]
     #[test]
     fn command_ptt_propagates_failure() {
         let mut p = Ptt::Command(CommandPtt::new("exit 3".into(), "true".into()));

@@ -10,7 +10,9 @@
 //! server testable without sockets, audio hardware or a radio.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(unix)]
+use std::time::UNIX_EPOCH;
+use std::time::{Duration, SystemTime};
 
 use crate::agw::{self, AgwMessage};
 use crate::ax25::{Ax25Frame, build_frame};
@@ -633,6 +635,7 @@ fn control_label(control: u8) -> Option<&'static str> {
 /// Encode a `SystemTime` as a Windows `SYSTEMTIME` (16 bytes, little endian).
 /// The fields are UTC on Unix; zeroes are returned if the conversion fails.
 fn systemtime_bytes(time: SystemTime) -> [u8; 16] {
+    #[allow(unused_mut)]
     let mut out = [0u8; 16];
     #[cfg(unix)]
     {

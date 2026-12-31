@@ -55,10 +55,15 @@ in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 - Linux (ALSA; PulseAudio/PipeWire are reached through the ALSA `default`/
   `pulse` plugin; there is no native JACK backend).
+- Windows (x86_64 MSVC) builds are supported for the library and CLI binaries
+  using CPAL/WASAPI audio. Serial/CM108 PTT and PulseAudio `--sink` are
+  Unix/Linux-only; command PTT runs through `cmd /C` on Windows. Windows
+  binaries are built by CI and uploaded as a workflow artifact; Windows audio
+  behaviour is not field-tested here.
 - Rust with edition 2024 support (Rust 1.85 or newer; tested on current
   stable).
-- Build tools, `pkg-config` and ALSA headers, for example on Debian/Ubuntu:
-  `sudo apt install build-essential pkg-config libasound2-dev`
+- Build tools, `pkg-config` and ALSA headers on Linux, for example on
+  Debian/Ubuntu: `sudo apt install build-essential pkg-config libasound2-dev`
   (Fedora: `sudo dnf install gcc pkgconf-pkg-config alsa-lib-devel`).
 - Optional runtime libraries, loaded dynamically and never required to build:
   `libmpg123` (DAB/DVB MP2 audio), `libfdk-aac` (DAB+/DVB HE-AAC audio),

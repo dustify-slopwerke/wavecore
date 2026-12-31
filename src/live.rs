@@ -1559,6 +1559,7 @@ fn sleep_interruptible(d: Duration, stop: &AtomicBool) -> bool {
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
+#[cfg(unix)]
 extern "C" fn on_signal(_: libc::c_int) {
     STOP.store(true, Ordering::SeqCst);
 }
