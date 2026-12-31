@@ -1,0 +1,201 @@
+# wavecore combined KISS + AGWPE daemon
+#
+# Run with:
+#   live daemon --config wavecore.example.toml
+#
+# Every field below shows a working example value.  Delete anything you do not need.
+# Unknown keys are rejected so typos do not silently fall back to defaults.
+
+[audio]
+# Discriminator audio: device id, name, or unique substring.
+input_device = "default"
+# Omit rate/channels to use the device's default configuration.
+# rate = 48000
+# channels = 1
+# Decode one channel of multi-channel audio (default: average all channels).
+# channel = 0
+# Optional second input, recorded alongside the discriminator (needs record_dir).
+# speaker_device = "sysdefault:CARD=YOURDEVICE"
+# record_dir = "recordings"
+# Omit dcd_threshold_db to track the noise floor automatically.
+# dcd_threshold_db = -45.0
+dcd_hang_ms = 100
+# Stop after N seconds; omit to run until Ctrl-C.
+# duration = 0.0
+
+[decode]
+fix = 0
+aplus = false
+allow_bad_checksums = false
+# Append decoded APRS summaries to text monitor lines.
+aprs = false
+# Only print frames from/to these callsigns (SSID optional; both empty = all).
+# from = "N0CALL"
+# to = "APRS"
+# via = "WIDE1"
+# "text" or "json" (JSON Lines).
+format = "text"
+quiet = false
+
+[transmit]
+# Use "null" for a silent test, or "pulse" with sink = "..." for a radio.
+output_device = "default"
+# sink = "alsa_output.usb-...analog-stereo"
+# out_rate = 48000
+# out_channels = 1
+# ptt_port = "/dev/ttyUSB0"
+# ptt_hidraw = "/dev/hidraw0"   # CM108/CM119 GPIO PTT
+# ptt_gpio = 3                  # CM108 GPIO number (1-8)
+ptt_line = "rts"
+ptt_invert = false
+# ptt_on_command = "rigctl -m 2 T 1"
+# ptt_off_command = "rigctl -m 2 T 0"
+tx_delay_ms = 300
+tx_tail_ms = 100
+slot_ms = 100
+persist = 63
+no_csma = false
+csma_timeout = 30.0
+# 1200 = Bell 202 AFSK; 9600 = G3RUH baseband. The daemon uses this for both
+# receive and transmit.
+baud = 1200.0
+# Omit mark/space for automatic tones: 1600/1800 Hz at 300 baud, else Bell 202.
+# mark = 1200.0
+# space = 2200.0
+amplitude = 0.5
+
+[kiss]
+# Transparent KISS TNC; the host implements AX.25.
+enabled = true
+listen = "127.0.0.1:8001"
+
+[agw]
+# AGWPE TNC; this daemon implements the AX.25 link layer.
+enabled = true
+listen = "127.0.0.1:8000"
+maxframe = 4
+paclen = 256
+retry = 10
+frack = 3.0
+resp_time = 1.0
+check_time = 300.0
+v20 = false
+# Negotiate window/N1/N2/T1/modulo/SREJ with AX.25 v2.2 XID after connecting.
+xid = false
+# Selective reject whose information field lists multiple missing frames.
+multi_srej = false
+
+[netrom]
+# Run a NET/ROM node on the same audio channel as KISS/AGWPE.
+enabled = false
+# node_call = "N0CALL-7"
+alias = ""
+ttl = 16
+# NODES broadcast interval in minutes (0 disables).
+nodes_interval_min = 30.0
+accept = true
+window = 4
+paclen = 236
+retry = 3
+t1 = 120.0
+t2 = 5.0
+t4 = 180.0
+compress = false
+spy = false
+# "CALL[:QUALITY]" entries.
+neighbours = []
+# "NODE:NEXT_HOP[:QUALITY]" entries.
+routes = []
+# AX.25 digipeater paths, "CALL[:SSID][,...]" entries.
+digipeaters = []
+
+[digipeater]
+# Repeat AX.25 frames addressed through this station's callsign or aliases.
+enabled = false
+# callsign = "N0CALL-1"
+# Exact aliases consumed in one hop (replace with callsign, H bit set).
+aliases = ["WIDE1-1"]
+# WIDEn-N prefixes: WIDE2-2 -> N0CALL-1*,WIDE2-1; WIDE2-1 -> N0CALL-1*.
+wide_prefixes = ["WIDE"]
+# Duplicate suppression window in seconds (0 disables).
+dedupe_s = 30.0
+# Preemptive digipeating: scan later path slots for the callsign/alias and
+# drop unused earlier slots.
+preempt = false
+
+[beacon]
+# Periodic APRS report transmitted through the normal TX path.
+enabled = false
+# "position" (lat/lon/symbol), "status" (comment is the status text) or
+# "object" (object_name + position, live unless object_live = false).
+kind = "position"
+# object_name = "REPEATER"
+object_live = true
+# source = "N0CALL-9"
+destination = "APRS"
+path = ["WIDE1-1", "WIDE2-1"]
+latitude = 0.0
+longitude = 0.0
+# Two characters: APRS symbol table (`/` or `\`) then symbol code.
+symbol = "/>"
+comment = ""
+# Seconds between beacons.
+every_s = 600.0
+
+# Additional beacons run alongside [beacon] (e.g. position + status + object).
+# [[beacons]]
+# enabled = true
+# kind = "status"
+# source = "N0CALL-9"
+# comment = "Monitoring 144.390 FM"
+# every_s = 1800.0
+
+[aprs_is]
+# Upload APRS frames heard on the radio to APRS-IS (upload only).
+enabled = false
+server = "rotate.aprs2.net:14580"
+# callsign = "N0CALL-9"
+# APRS-IS passcode for the callsign, or -1 for unverified/read-only.
+passcode = -1
+# Optional server-side filter expression.
+filter = ""
+# Suppress uploading the same packet body again within this many seconds
+# (0 disables duplicate suppression).
+dedupe_s = 30.0
+# Relay APRS-IS text messages addressed to stations heard on RF in the last
+# gate_heard_s seconds (transmitted with a TCPIP* path; bulletins excluded).
+gate_messages = false
+gate_heard_s = 1800.0
+
+[multimode]
+# Decode pagers, ACARS and digital voice from the same capture as AX.25.
+enabled = false
+# auto | pocsag | flex | acars | dv
+mode = "auto"
+# Empty means every DV mode; values: "dmr", "p25", "p25p2", "nxdn",
+# "dstar", "fusion", "m17", "dpmr".
+dv_modes = []
+phases = 8
+# POCSAG rates; one known rate cuts live CPU substantially.
+pocsag_bauds = [512, 1200, 2400]
+# P25 Phase 2 scrambler seed (WACN:SYSID:NAC, decimal or 0x hex).  With a
+# seed and a decodable superframe position, Phase 2 window payloads are
+# descrambled.
+# p25_seed = "0xBEE00:0x1A5:0x293"
+window_s = 3.0
+hop_s = 1.0
+dedupe_s = 6.0
+acars_hold_s = 8.0
+# Fixed squelch threshold in dBFS, or use squelch_auto.
+# squelch_dbfs = -40.0
+squelch_auto = false
+# text | json
+format = "text"
+utc = false
+stats = false
+quiet = false
+# Synthesize decoded DV speech into an 8 kHz WAV (needs mbelib/libcodec2).
+# voice_out = "decoded-voice.wav"
+# Append events to this file instead of stdout (useful when AX.25 monitor
+# output shares stdout).
+# output = "multimode.log"

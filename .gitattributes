@@ -1,0 +1,6 @@
+* text=auto
+*.wav binary
+*.flac binary
+*.png binary
+*.gz binary
+*.iq binary

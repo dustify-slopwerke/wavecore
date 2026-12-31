@@ -1,0 +1,30 @@
+[package]
+name = "wavecore"
+version = "0.1.0"
+edition = "2024"
+description = "AX.25 packet-radio softmodem, multimode decoders, network TNCs and SDR DSP primitives"
+license = "GPL-3.0-or-later"
+readme = "README.md"
+repository = "https://github.com/dustify-slopwerke/wavecore"
+homepage = "https://github.com/dustify-slopwerke/wavecore"
+keywords = ["ax25", "aprs", "sdr", "radio", "ham-radio"]
+categories = ["command-line-utilities", "science"]
+
+[dependencies]
+alsa = "0.11.0"
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+claxon = "0.4.3"
+cpal = "0.18.2"
+flate2 = "1.1"
+hound = "3.5.1"
+libc = "0.2.191"
+libloading = "0.8.9"
+png = "0.17"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0.21"
+toml = "1.2.3"
+
+[dev-dependencies]
+rand = "0.10.5"
