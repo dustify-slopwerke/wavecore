@@ -134,6 +134,43 @@ fn pump(a: &mut Side, b: &mut Side, ca: &mut Client, cb: &mut Client, now: &mut 
     }
 }
 
+/// After sending raw/monitor toggle requests on one client's stream, wait
+/// until that server has processed them.  AGW toggles have no reply; a
+/// following `R` (version) request on the same TCP stream is answered only
+/// after the toggles, giving the test a deterministic ordering barrier
+/// before the other client transmits a frame.
+fn sync_after_toggles(
+    a: &mut Side,
+    b: &mut Side,
+    ca: &mut Client,
+    cb: &mut Client,
+    now: &mut Duration,
+    on_b: bool,
+) {
+    let probe = AgwMessage::new(agw::AGW_VERSION_REQ, 0, "", "", 0, vec![]);
+    if on_b {
+        cb.send(&probe);
+    } else {
+        ca.send(&probe);
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        pump(a, b, ca, cb, now);
+        ca.poll();
+        cb.poll();
+        let client = if on_b { &mut *cb } else { &mut *ca };
+        if let Some(pos) = client
+            .inbox
+            .iter()
+            .position(|m| m.kind() == agw::AGW_VERSION_REQ)
+        {
+            client.inbox.remove(pos);
+            return;
+        }
+        assert!(Instant::now() < deadline, "toggle sync did not complete");
+    }
+}
+
 /// Register one callsign on each side and pump until both replies arrive.
 fn register_both(a: &mut Side, b: &mut Side, ca: &mut Client, cb: &mut Client, now: &mut Duration) {
     ca.send(&AgwMessage::new(
@@ -333,6 +370,7 @@ fn agw_unproto_and_raw_reach_the_other_station() {
         0,
         vec![],
     ));
+    sync_after_toggles(&mut a, &mut b, &mut ca, &mut cb, &mut now, true);
     ca.send(&AgwMessage::new(
         agw::AGW_UNPROTO_XMIT,
         0,
@@ -386,6 +424,7 @@ fn agw_kiss_style_raw_transmit_is_delivered() {
         std::thread::sleep(Duration::from_millis(2));
     }
     cb.send(&AgwMessage::new(agw::AGW_RAW_TOGGLE, 0, "", "", 0, vec![]));
+    sync_after_toggles(&mut a, &mut b, &mut ca, &mut cb, &mut now, true);
 
     let ui = wavecore::ax25::build_ui_frame(("N0CALL-1", 1), ("APRS", 0), &[], b">raw");
     let mut data = vec![0u8];
