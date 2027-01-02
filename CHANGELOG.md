@@ -5,6 +5,13 @@ release policy in [`RELEASING.md`](RELEASING.md).
 
 ## [Unreleased]
 
+## [0.1.3] - 2027-01-02
+
+### Fixed
+- Windows release checksum files (`*.zip.sha256`) are now written with LF
+  line endings so `sha256sum -c` verifies the downloaded release assets on
+  Unix systems.
+
 ## [0.1.2] - 2026-12-31
 
 ### Added
