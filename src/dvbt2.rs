@@ -3728,6 +3728,9 @@ struct DecodedFrame {
     p1: (u8, u8),
     /// Sampled equalised data cells for the first PLP, in integer PAM units.
     constellation: Option<(T2Constellation, Vec<(f32, f32)>)>,
+    /// Total residual carrier offset in subcarrier bins (integer shift plus
+    /// fractional CP estimate), positive when the signal is above centre.
+    cfo_bins: f64,
 }
 
 fn demodulate_frame(
@@ -3761,6 +3764,7 @@ fn demodulate_frame(
     }
     let (guessed_extended, bin_shift) =
         search_int_shift(samples, p2_use, base_abs, fft_size, frac, &fft_engine)?;
+    let cfo_bins = bin_shift as f64 + frac;
     let mut extended = guessed_extended;
     let np2 = fft_size.np2();
     let cp2 = fft_size.cp2();
@@ -4205,6 +4209,7 @@ fn demodulate_frame(
         frame_len,
         p1: (s1, s2),
         constellation,
+        cfo_bins,
     })
 }
 
@@ -4283,6 +4288,7 @@ pub struct DvbT2Decoder {
     constellation_next: usize,
     constellation_err_ema: f64,
     constellation_mer_valid: bool,
+    cfo_hz: f64,
 }
 
 const T2_CONSTELLATION_POINTS: usize = 1024;
@@ -4328,6 +4334,7 @@ impl DvbT2Decoder {
             constellation_next: 0,
             constellation_err_ema: 0.0,
             constellation_mer_valid: false,
+            cfo_hz: 0.0,
         }
     }
 
@@ -4362,6 +4369,13 @@ impl DvbT2Decoder {
     /// P1 signalling `(s1, s2)` of the locked transmitter.
     pub fn p1_signal(&self) -> Option<(u8, u8)> {
         self.p1_signal
+    }
+
+    /// Residual carrier frequency offset in Hz (integer + fractional bins),
+    /// positive when the signal is above the tuned centre.  `None` until a
+    /// frame has locked.
+    pub fn cfo_hz(&self) -> Option<f64> {
+        self.info.as_ref().map(|_| self.cfo_hz)
     }
 
     /// Number of consecutive frame decode failures since the last good frame.
@@ -4506,6 +4520,7 @@ impl DvbT2Decoder {
         }
         self.frame_len = Some(frame.frame_len);
         self.p1_signal = Some(frame.p1);
+        self.cfo_hz = frame.cfo_bins * (self.nominal_rate / frame.config.fft.nfft() as f64);
         let info = DvbT2Info {
             fft: frame.config.fft,
             guard: frame.config.guard,
@@ -4546,6 +4561,7 @@ impl DvbT2Decoder {
         self.config = None;
         self.frame_len = None;
         self.p1_signal = None;
+        self.cfo_hz = 0.0;
         self.consecutive_failures = 0;
         self.consecutive_timeouts = 0;
         self.ts_states.clear();
