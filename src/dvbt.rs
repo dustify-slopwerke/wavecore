@@ -2159,6 +2159,13 @@ pub struct DvbTDecoder {
     fec_symbols: u64,
     info_bits: u64,
     rs_attempts: u64,
+    /// Mark points for the rolling RS failure-ratio health check.
+    health_mark_attempts: u64,
+    health_mark_failures: u64,
+    /// Coherent sum of unit CP-correlation phasors used to track residual
+    /// fractional CFO while locked.
+    cfo_track_sum: C,
+    cfo_track_count: u32,
     ts_parser: crate::ts::TsParser,
     // Audio service selection and PES/ES decoding.
     audio_service: Option<u16>,
@@ -2240,6 +2247,10 @@ impl DvbTDecoder {
             fec_symbols: 0,
             info_bits: 0,
             rs_attempts: 0,
+            health_mark_attempts: 0,
+            health_mark_failures: 0,
+            cfo_track_sum: C::default(),
+            cfo_track_count: 0,
             ts_parser: crate::ts::TsParser::new(),
             audio_service: None,
             auto_audio: false,
@@ -2419,8 +2430,11 @@ impl DvbTDecoder {
         std::mem::take(&mut self.out_packets)
     }
 
-    /// Drop a lock that never produces valid TPS or whose transport stream
-    /// has stalled, so the receiver can reacquire instead of staying stuck.
+    /// Drop a lock that never produces valid TPS, whose transport stream
+    /// has stalled, or whose Reed-Solomon failure rate shows the receiver is
+    /// degrading (e.g. slow LO/crystal drift after acquisition), so the
+    /// receiver can reacquire with a fresh CFO estimate instead of sitting
+    /// degraded until a manual restart.
     fn check_lock_health(&mut self) {
         if self.state != State::Locked {
             return;
@@ -2428,7 +2442,19 @@ impl DvbTDecoder {
         let no_tps = self.tps_info.is_none() && self.symbols_since_lock > 1_500;
         let stalled_ts =
             self.fec_started && self.symbols_since_lock.saturating_sub(self.last_ts_symbol) > 3_000;
-        if no_tps || stalled_ts {
+        let mut degraded = false;
+        if self.fec_started {
+            let attempts = self.rs_attempts.saturating_sub(self.health_mark_attempts);
+            if attempts >= 500 {
+                let failures = self.rs_failures.saturating_sub(self.health_mark_failures);
+                self.health_mark_attempts = self.rs_attempts;
+                self.health_mark_failures = self.rs_failures;
+                if failures * 2 > attempts {
+                    degraded = true;
+                }
+            }
+        }
+        if no_tps || stalled_ts || degraded {
             self.reacquire();
         }
     }
@@ -2470,6 +2496,10 @@ impl DvbTDecoder {
         self.nco_rot = C::new(1.0, 0.0);
         self.nco_step = C::new(1.0, 0.0);
         self.nco_count = 0;
+        self.cfo_track_sum = C::default();
+        self.cfo_track_count = 0;
+        self.health_mark_attempts = 0;
+        self.health_mark_failures = 0;
     }
 
     /// Append a block of nominal-rate samples, applying the fractional CFO
@@ -2532,10 +2562,9 @@ impl DvbTDecoder {
                 }
             }
             if crosses {
-                let reset_phase = wrap(phase + (seg as f64 - 1.0) * inc);
                 phase = wrap(phase + seg as f64 * inc);
                 count = count.wrapping_add(seg as u32);
-                let (sin, cos) = reset_phase.sin_cos();
+                let (sin, cos) = phase.sin_cos();
                 self.nco_rot = C::new(cos as f32, -sin as f32);
             } else {
                 phase = wrap(phase + seg as f64 * inc);
@@ -2553,6 +2582,43 @@ impl DvbTDecoder {
 
     fn cfo_hz_inc(&self) -> f64 {
         TAU64 * self.cfo_hz / self.nominal_rate
+    }
+
+    /// Update the residual CFO frequency while keeping NCO phase continuous.
+    fn set_cfo_hz(&mut self, hz: f64) {
+        self.cfo_hz = hz;
+        let inc = self.cfo_hz_inc();
+        let (sin, cos) = (-inc).sin_cos();
+        self.nco_step = C::new(cos as f32, sin as f32);
+    }
+
+    /// Accumulate locked-symbol CP correlation phasors and fold the averaged
+    /// residual fractional CFO into the NCO.  With the initial CFO estimated
+    /// only at acquisition, slow LO/sample-clock drift previously left a
+    /// growing residual that degraded the constellation indefinitely.
+    fn note_cfo_track(&mut self, corr: C, nfft: usize) {
+        let mag = corr.norm();
+        if !(mag > 1e-6) {
+            return;
+        }
+        self.cfo_track_sum
+            .add_assign(corr.scale(1.0 / mag));
+        self.cfo_track_count += 1;
+        if self.cfo_track_count < 512 {
+            return;
+        }
+        let coherence = self.cfo_track_sum.norm() / self.cfo_track_count as f32;
+        if coherence > 0.35 {
+            let tu = nfft as f64 / self.nominal_rate;
+            let df = -(self.cfo_track_sum.arg() as f64) / (TAU64 * tu);
+            if df.is_finite() && df.abs() > 1.0 && df.abs() < 2_000.0 {
+                // Same sign convention as acquisition; apply half the
+                // residual per window to damp estimation noise.
+                self.set_cfo_hz(self.cfo_hz + df * 0.5);
+            }
+        }
+        self.cfo_track_sum = C::default();
+        self.cfo_track_count = 0;
     }
 
     fn apply_cfo_to_pending(&mut self, cfo_hz: f64) {
@@ -2751,6 +2817,10 @@ impl DvbTDecoder {
             self.bit_buf = 0;
             self.bit_count = 0;
             self.rs_failures = 0;
+            self.health_mark_attempts = 0;
+            self.health_mark_failures = 0;
+            self.cfo_track_sum = C::default();
+            self.cfo_track_count = 0;
             self.ts_parser.clear();
             self.ts_packets = 0;
             self.fec_symbols = 0;
@@ -2796,6 +2866,7 @@ impl DvbTDecoder {
             }
             let mut best_off = min_off;
             let mut best_mag = -1.0f32;
+            let mut best_acc = C::default();
             for off in min_off..=CP_SEARCH_RADIUS {
                 let start = pred + off;
                 let loc = (start - self.base_abs) as usize;
@@ -2807,6 +2878,7 @@ impl DvbTDecoder {
                 if mag > best_mag {
                     best_mag = mag;
                     best_off = off;
+                    best_acc = acc;
                 }
             }
             let cp_found = pred + best_off;
@@ -2880,6 +2952,7 @@ impl DvbTDecoder {
             self.symbol_seq += 1;
             self.locked_symbols += 1;
             self.symbols_since_lock += 1;
+            self.note_cfo_track(best_acc, nfft);
             // Update lock prediction for the next symbol.
             if let Some(lock) = self.lock.as_mut() {
                 lock.next_cp = cp_found + nsym as i64;
@@ -3739,6 +3812,112 @@ mod tests {
         assert!(dec.tps_info.is_none());
         assert!(dec.pending.is_empty());
         assert!(dec.ts_parser.services.is_empty());
+    }
+
+    #[test]
+    fn cfo_nco_phase_is_continuous_across_renormalisation_boundaries() {
+        let mut dec = DvbTDecoder::new(SAMPLE_RATE_8MHZ);
+        dec.nco_active = true;
+        dec.set_cfo_hz(1_250.0);
+        // 1024 + 16 samples cross the 1024-sample renormalisation span with
+        // samples whose true phase is zero.
+        let input = vec![C::new(1.0, 0.0); 1040];
+        dec.append_nominal_slice(&input);
+        let inc = dec.cfo_hz_inc();
+        let expected_step = C::new((-inc).cos() as f32, (-inc).sin() as f32);
+        for i in 1..dec.pending.len() {
+            let step = dec.pending[i].div(dec.pending[i - 1]);
+            assert!(
+                step.sub(expected_step).norm() < 2e-5,
+                "phase step discontinuity at sample {i}: got {step:?}, expected {expected_step:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn locked_cfo_tracking_folds_residual_frequency_into_nco() {
+        let mut dec = DvbTDecoder::new(SAMPLE_RATE_8MHZ);
+        dec.set_cfo_hz(100.0);
+        // Residual +150 Hz at 8K FFT (Tu = 8192/8e6 s): CP correlation phase
+        // = -TAU * df * Tu.
+        let tu = 8192.0 / SAMPLE_RATE_8MHZ;
+        let residual = 150.0f64;
+        let ph = -TAU64 * residual * tu;
+        let corr = C::new(ph.cos() as f32, ph.sin() as f32);
+        for _ in 0..511 {
+            dec.note_cfo_track(corr, 8192);
+        }
+        assert_eq!(dec.cfo_hz, 100.0, "no update before the window is full");
+        dec.note_cfo_track(corr, 8192);
+        let expected = 100.0 + residual * 0.5;
+        assert!(
+            (dec.cfo_hz - expected).abs() < 1.0,
+            "cfo_hz={} expected≈{expected}",
+            dec.cfo_hz
+        );
+        // Step phasor matches the updated frequency.
+        let inc = TAU64 * dec.cfo_hz / dec.nominal_rate;
+        let expect_step = C::new((-inc).cos() as f32, (-inc).sin() as f32);
+        assert!(dec.nco_step.sub(expect_step).norm() < 1e-5);
+    }
+
+    #[test]
+    fn locked_cfo_tracking_ignores_incoherent_noise() {
+        let mut dec = DvbTDecoder::new(SAMPLE_RATE_8MHZ);
+        dec.set_cfo_hz(100.0);
+        for i in 0..512 {
+            let ang = i as f32 * 0.7;
+            dec.note_cfo_track(C::new(ang.cos(), ang.sin()), 8192);
+        }
+        assert_eq!(dec.cfo_hz, 100.0, "incoherent phasors must not retune");
+    }
+
+    #[test]
+    fn high_rs_failure_rate_reacquires() {
+        let mut dec = DvbTDecoder::new(SAMPLE_RATE_8MHZ);
+        dec.state = State::Locked;
+        dec.fec_started = true;
+        dec.tps_info = Some(TpsInfo {
+            mode: Mode::Mode8k,
+            guard: GuardInterval::Gi1_32,
+            constellation: Constellation::Qpsk,
+            hierarchy: Hierarchy::NonHierarchical,
+            code_rate_hp: CodeRate::Rate3_4,
+            code_rate_lp: CodeRate::Rate1_2,
+            cell_id: None,
+            frame_number: 1,
+            length_bits: 23,
+        });
+        dec.symbols_since_lock = 4_000;
+        dec.last_ts_symbol = 3_900;
+        dec.rs_attempts = 1_000;
+        dec.rs_failures = 700;
+        dec.check_lock_health();
+        assert_eq!(dec.state, State::Acquiring, "degraded FEC must reacquire");
+    }
+
+    #[test]
+    fn low_rs_failure_rate_keeps_lock() {
+        let mut dec = DvbTDecoder::new(SAMPLE_RATE_8MHZ);
+        dec.state = State::Locked;
+        dec.fec_started = true;
+        dec.tps_info = Some(TpsInfo {
+            mode: Mode::Mode8k,
+            guard: GuardInterval::Gi1_32,
+            constellation: Constellation::Qpsk,
+            hierarchy: Hierarchy::NonHierarchical,
+            code_rate_hp: CodeRate::Rate3_4,
+            code_rate_lp: CodeRate::Rate1_2,
+            cell_id: None,
+            frame_number: 1,
+            length_bits: 23,
+        });
+        dec.symbols_since_lock = 4_000;
+        dec.last_ts_symbol = 3_900;
+        dec.rs_attempts = 1_000;
+        dec.rs_failures = 100;
+        dec.check_lock_health();
+        assert_eq!(dec.state, State::Locked);
     }
 
     #[test]

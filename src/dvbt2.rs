@@ -30,10 +30,16 @@ use crate::dvbt2_tables::*;
 
 pub const SAMPLE_RATE_8MHZ: f64 = 64_000_000.0 / 7.0;
 
-/// Wall-clock budget for the LDPC/BCH stage of one T2 frame.  Healthy frames
-/// finish in tens of milliseconds; bounding the worst case keeps a lost or
-/// badly faded signal from stalling live audio/video for seconds per frame.
+/// Initial wall-clock budget for the LDPC/BCH stage of one T2 frame.  Healthy
+/// frames finish in tens of milliseconds; bounding the worst case keeps a
+/// lost or badly faded signal from stalling live audio/video for seconds per
+/// frame.  The budget adapts upward when the host is under load so scheduler
+/// latency is not mistaken for a decode failure.
 const FEC_FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(300);
+/// Upper bound for the adaptive FEC budget under sustained CPU contention.
+const FEC_FRAME_BUDGET_MAX: std::time::Duration = std::time::Duration::from_millis(2_000);
+/// Consecutive budget-exhausted frames tolerated without dropping lock.
+const MAX_CONSECUTIVE_TIMEOUTS: u32 = 8;
 /// Primary normalised min-sum scaling (0.95 converges far faster than 1.0 on
 /// most marginal 64K blocks).
 const PRIMARY_LDPC_ALPHA: f32 = 0.95;
@@ -4257,6 +4263,9 @@ pub struct DvbT2Decoder {
     info: Option<DvbT2Info>,
     config: Option<T2Config>,
     consecutive_failures: u32,
+    /// Adaptive per-frame FEC deadline and consecutive timeout count.
+    fec_budget: std::time::Duration,
+    consecutive_timeouts: u32,
     // TS / PSI / audio
     ts_parser: crate::ts::TsParser,
     ts_states: std::collections::HashMap<u8, TsStreamState>,
@@ -4301,6 +4310,8 @@ impl DvbT2Decoder {
             info: None,
             config: None,
             consecutive_failures: 0,
+            fec_budget: FEC_FRAME_BUDGET,
+            consecutive_timeouts: 0,
             ts_parser: crate::ts::TsParser::new(),
             ts_states: std::collections::HashMap::new(),
             out_packets: Vec::new(),
@@ -4513,7 +4524,21 @@ impl DvbT2Decoder {
         self.config = Some(frame.config);
         self.frames_decoded += 1;
         self.consecutive_failures = 0;
+        self.consecutive_timeouts = 0;
+        let decayed = self.fec_budget.mul_f64(0.75);
+        self.fec_budget = if decayed < FEC_FRAME_BUDGET {
+            FEC_FRAME_BUDGET
+        } else {
+            decayed
+        };
         self.handle_packets(frame.packets);
+    }
+
+    /// Grow the FEC budget after a deadline miss so transient CPU load does
+    /// not repeatedly abort frames and force lock reacquisition.
+    fn note_frame_timeout(&mut self) {
+        self.consecutive_timeouts = self.consecutive_timeouts.saturating_add(1);
+        self.fec_budget = (self.fec_budget * 2).min(FEC_FRAME_BUDGET_MAX);
     }
 
     fn reacquire(&mut self) {
@@ -4522,6 +4547,7 @@ impl DvbT2Decoder {
         self.frame_len = None;
         self.p1_signal = None;
         self.consecutive_failures = 0;
+        self.consecutive_timeouts = 0;
         self.ts_states.clear();
         self.ts_parser.clear();
         self.audio_track = None;
@@ -4554,7 +4580,7 @@ impl DvbT2Decoder {
                 if self.pending.len() < p1 + MAX_FRAME {
                     return;
                 }
-                let fec_deadline = std::time::Instant::now() + FEC_FRAME_BUDGET;
+                let fec_deadline = std::time::Instant::now() + self.fec_budget;
                 match demodulate_frame(
                     &self.pending,
                     self.base_abs,
@@ -4571,6 +4597,9 @@ impl DvbT2Decoder {
                         self.base_abs += used as i64;
                     }
                     None => {
+                        if std::time::Instant::now() >= fec_deadline {
+                            self.note_frame_timeout();
+                        }
                         let drop = p1 + 1;
                         self.pending.drain(0..drop);
                         self.base_abs += drop as i64;
@@ -4633,8 +4662,10 @@ impl DvbT2Decoder {
             }
             // Share one FEC time budget across the primary attempt and the
             // P1-redetection retry: a bad frame must not run two full
-            // worst-case LDPC passes back to back.
-            let fec_deadline = std::time::Instant::now() + FEC_FRAME_BUDGET;
+            // worst-case LDPC passes back to back.  The budget adapts to host
+            // load (see `note_frame_timeout`).
+            let fec_deadline = std::time::Instant::now() + self.fec_budget;
+            let mut timed_out = false;
             let frame = match demodulate_frame(
                 &self.pending,
                 self.base_abs,
@@ -4659,7 +4690,10 @@ impl DvbT2Decoder {
                         fec_deadline,
                     )
                 }
-                None => None,
+                None => {
+                    timed_out = std::time::Instant::now() >= fec_deadline;
+                    None
+                }
             };
             match frame {
                 Some(frame) => {
@@ -4670,7 +4704,6 @@ impl DvbT2Decoder {
                 }
                 None => {
                     self.decode_errors += 1;
-                    self.consecutive_failures += 1;
                     for state in self.ts_states.values_mut() {
                         state.invalidate();
                     }
@@ -4679,7 +4712,21 @@ impl DvbT2Decoder {
                         .min(self.pending.len());
                     self.pending.drain(0..drop);
                     self.base_abs += drop as i64;
-                    if self.consecutive_failures >= 2 {
+                    if timed_out || std::time::Instant::now() >= fec_deadline {
+                        // CPU contention ran the frame past its budget: keep
+                        // the lock and retry the next frame with a larger
+                        // budget instead of tearing down TS/PSI state.
+                        self.note_frame_timeout();
+                        if self.consecutive_timeouts < MAX_CONSECUTIVE_TIMEOUTS {
+                            continue;
+                        }
+                    } else {
+                        self.consecutive_timeouts = 0;
+                    }
+                    self.consecutive_failures += 1;
+                    if self.consecutive_failures >= 2
+                        || self.consecutive_timeouts >= MAX_CONSECUTIVE_TIMEOUTS
+                    {
                         self.reacquire();
                         // Keep enough samples for a fresh P1 scan.
                         if self.pending.len() > 600_000 {
@@ -5115,6 +5162,21 @@ mod tests {
 #[cfg(test)]
 mod reacquire_cleanup_tests {
     use super::*;
+
+    #[test]
+    fn fec_budget_grows_under_load_and_caps() {
+        let mut dec = DvbT2Decoder::new(SAMPLE_RATE_8MHZ);
+        assert_eq!(dec.fec_budget, FEC_FRAME_BUDGET);
+        dec.note_frame_timeout();
+        assert_eq!(dec.fec_budget, FEC_FRAME_BUDGET * 2);
+        for _ in 0..10 {
+            dec.note_frame_timeout();
+        }
+        assert_eq!(dec.fec_budget, FEC_FRAME_BUDGET_MAX);
+        assert!(dec.consecutive_timeouts > 0);
+        dec.reacquire();
+        assert_eq!(dec.consecutive_timeouts, 0);
+    }
 
     #[test]
     fn reacquire_clears_transport_and_audio_state() {
