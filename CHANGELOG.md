@@ -5,6 +5,24 @@ release policy in [`RELEASING.md`](RELEASING.md).
 
 ## [Unreleased]
 
+## [0.1.4] - 2027-01-02
+
+### Added
+- `DvbT2Decoder::cfo_hz()` exposes the residual carrier frequency offset
+  estimated from P1/P2 (integer plus fractional CFO, in Hz, positive when
+  the signal is above the tuned centre).
+
+### Fixed
+- DVB-T long-run degradation: track residual CFO while locked and fold it
+  into the NCO, trigger reacquisition when the rolling Reed-Solomon
+  failure rate degrades, and fix the one-sample NCO phase step at each
+  1024-sample renormalisation boundary.
+- DVB-T2 FEC under host load: grow the frame decode budget adaptively up
+  to 2 s after timeouts, keep lock across transient budget-exhausted
+  frames, and reacquire only after repeated timeouts or genuine decode
+  failures.
+- Flaky AGW loopback test ordering on raw/monitor toggles.
+
 ## [0.1.3] - 2027-01-02
 
 ### Fixed
